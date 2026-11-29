@@ -443,6 +443,10 @@ export async function buildBookForOrder(orderId: string, submitToBookPod = true)
       if (submitToBookPod) await maybeSubmitProColoring(order, story);
     } catch (printErr: any) {
       console.warn(`[BookBuilder] print/BookPod step skipped: ${printErr.message}`);
+      // The pictures are done and stay done; keep the reason so the dashboard
+      // can say why the book did not go to the printer.
+      order.illustrationsError = String(printErr.message || printErr).slice(0, 500);
+      await order.save().catch(() => {});
     }
 
     await reportProgress(orderId, 100, 'اكتمل');
@@ -592,6 +596,38 @@ export async function reRenderPrintFilesForOrder(orderId: string): Promise<IOrde
   order.printInteriorPages = urls.interiorPages;
   await order.save();
   return order;
+}
+
+/**
+ * Whether a story's OWN artwork is completely drawn: a cover and all thirteen
+ * pages, every one under this story's folder and present in the bucket.
+ *
+ * The folder check is what makes this safe to act on. A story can carry paths
+ * that are not its own (duplicate records point at another story's art), and
+ * treating someone else's pictures as this order's would print the wrong child.
+ */
+export async function storyArtworkComplete(story: IStory): Promise<boolean> {
+  const own = `/generated/${String(story._id)}/`;
+  const images = (story.generatedImages || []).filter(Boolean);
+  if (!story.generatedCover || images.length < ILLUSTRATION_PAGES) return false;
+  const all = [story.generatedCover, ...images];
+  if (!all.every((p) => String(p).includes(own))) return false;
+  const present = await Promise.all(all.map((p) => objectExists(p).catch(() => false)));
+  return present.every(Boolean);
+}
+
+/**
+ * An order's attached print PDFs, if both exist in the bucket. A URL whose
+ * object is gone counts as no files: sending a book with a missing interior is
+ * worse than building a new one.
+ */
+export async function existingPrintFiles(order: IOrder): Promise<{ coverPath: string; interiorPath: string; interiorPages?: number } | null> {
+  const coverPath = printObjectPath(order.printCoverUrl);
+  const interiorPath = printObjectPath(order.printInteriorUrl);
+  if (!coverPath || !interiorPath) return null;
+  const [cover, interior] = await Promise.all([objectExists(coverPath), objectExists(interiorPath)]);
+  if (!cover || !interior) return null;
+  return { coverPath, interiorPath, interiorPages: order.printInteriorPages || undefined };
 }
 
 /** The bucket object behind a stored print URL (…/uploads/image?path=<object>). */
@@ -1035,10 +1071,15 @@ export async function submitOrderToBookPod(orderId: string): Promise<IOrder> {
     throw new Error('This order has no generated illustrations yet — build the book first.');
   }
 
-  const result = await printAndSubmitForOrder(order, story, reconstructPrintOpts(story));
+  // Reuse the order's print files when it has them. They are what the owner
+  // can download and check, and rebuilding them here cannot work on the
+  // server anyway (a colour story needs ~768MB; the box has 512MB) — which is
+  // how this button came to fail on every order after August.
+  const existing = await existingPrintFiles(order);
+  const result = await printAndSubmitForOrder(order, story, reconstructPrintOpts(story), true, existing || undefined);
   order.printCoverUrl = result.urls.coverUrl;
   order.printInteriorUrl = result.urls.interiorUrl;
-  order.printInteriorPages = result.urls.interiorPages;
+  if (result.urls.interiorPages) order.printInteriorPages = result.urls.interiorPages;
   if (result.jobId) {
     order.bookpodJobId = result.jobId;
     order.bookpodStatus = 'submitted';

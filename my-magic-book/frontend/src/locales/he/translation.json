@@ -1453,7 +1453,8 @@
     "live_count_capped": "{{live}} מתוך {{total}}",
     "live_not_shown": "לא מוצג בעמוד",
     "live_home_capped": "עמוד הבית מציג רק {{n}} — המעומעמים לא מופיעים. סדרו אותם עם התגיות.",
-    "visits_owner_excluded": "ללא הביקורים שלך ({{n}})"
+    "visits_owner_excluded": "ללא הביקורים שלך ({{n}})",
+    "sent_to_bookpod": "נשלח ל-BookPod ✅ — שלמו על ההזמנה שם כדי להתחיל בהדפסה"
   },
   "title_page": {
     "presents": "מוגש ל",

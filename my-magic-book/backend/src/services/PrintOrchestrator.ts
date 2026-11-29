@@ -5,6 +5,9 @@ import {
   buildColoringPrintFiles,
   buildStoryPrintFiles,
   uploadPrintFiles,
+  publicProxyUrl,
+  PRINT_TRIM_MM,
+  PRINT_BLEED_MM,
   PrintUrls,
 } from './PrintService';
 import { isBookPodConfigured, submitPrintJob } from './BookPodService';
@@ -81,13 +84,48 @@ export interface PrintSubmitResult {
  * submits the print job. If BookPod isn't configured yet, it still builds and
  * uploads the files (so they're ready) and just skips the submission.
  */
+/** Print PDFs that are already built and sitting in the bucket. */
+export interface ExistingPrintFiles {
+  coverPath: string;
+  interiorPath: string;
+  interiorPages?: number;
+}
+
+/**
+ * The PrintUrls of files that already exist, so they can be sent as they are.
+ * Only the fields BookPod's registration reads are meaningful here (paths, trim,
+ * bleed); the cover's measured size is not needed to submit.
+ */
+function existingPrintUrls(files: ExistingPrintFiles): PrintUrls {
+  return {
+    coverUrl: publicProxyUrl(files.coverPath),
+    interiorUrl: publicProxyUrl(files.interiorPath),
+    coverPath: files.coverPath,
+    interiorPath: files.interiorPath,
+    interiorPages: files.interiorPages || 0,
+    trimMm: PRINT_TRIM_MM,
+    bleedMm: PRINT_BLEED_MM,
+    coverWidthMm: 0,
+    coverHeightMm: 0,
+    spineMm: 0,
+  };
+}
+
 export async function printAndSubmitForOrder(
   order: IOrder,
   story: IStory,
   opts: PrintBuildOpts,
-  submit = true
+  submit = true,
+  /**
+   * Send these files instead of building new ones. Building a colour story
+   * needs ~768MB and the server has 512MB, so on the server this is the only
+   * way an order reaches BookPod: its files are built on a workstation
+   * (scripts/build-print-local.ts) and attached, and the send reuses them.
+   * Rebuilding at send time also risked printing a file nobody had checked.
+   */
+  existing?: ExistingPrintFiles,
 ): Promise<PrintSubmitResult> {
-  const urls = await buildPrintFilesForStory(story, opts);
+  const urls = existing ? existingPrintUrls(existing) : await buildPrintFilesForStory(story, opts);
 
   if (!submit || !isBookPodConfigured()) {
     console.log(

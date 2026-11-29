@@ -9,6 +9,7 @@ import ContactMessage from '../models/ContactMessage';
 import CustomerMessage from '../models/CustomerMessage';
 import { sendCustomerMessageEmail } from '../utils/mailer';
 import { pollPaymentsOnce } from '../services/PaymentPoller';
+import { storyArtworkComplete } from '../services/BookBuilder';
 import { arabicStoryPages, buildBookForOrder, reRenderPrintFilesForOrder, submitOrdersToBookPodTogether, submitStoriesToBookPodTogether, booksPrintReady, prepareLibraryPrintFiles, submitOrderToBookPod, reRenderColoringForOrder, submitColoringForOrder, buildPreviewPrintFiles, submitPreviewToBookPod } from '../services/BookBuilder';
 import { msWaitedOnQuota, generateIllustration, COST_PER_IMAGE_USD } from '../services/ImageGenerator';
 import { buildIllustrationPrompt, buildPhotorealPrompt, buildCoverPrompt } from '../services/promptBuilder';
@@ -1096,8 +1097,30 @@ export const buildOrderBook = async (req: Request, res: Response): Promise<void>
     // /orders/:id/build-status and shows real progress. Failures are recorded
     // on the order (illustrationsStatus='failed' + illustrationsError) rather
     // than being lost with the dropped connection.
+    // An order whose pictures are all drawn is past the paid step, whatever its
+    // status says. A failed SEND used to mark the whole order "failed", and the
+    // next press of the button then redrew every picture (~$0.58 a time) before
+    // failing at the same send. Promote it back to ready instead.
+    if (order.illustrationsStatus !== 'ready') {
+      const story = await Story.findById(order.storyId);
+      if (story && await storyArtworkComplete(story)) {
+        order.illustrationsStatus = 'ready';
+        await order.save();
+      }
+    }
+    const picturesDone = order.illustrationsStatus === 'ready';
+
+    // Mark the run as started BEFORE answering, so the dashboard's first poll
+    // cannot read a finished state left over from a previous run.
+    await Order.findByIdAndUpdate(id, {
+      buildProgress: picturesDone ? 10 : 0,
+      buildStage: buildOnly ? 'تجهيز ملفات الطباعة' : (picturesDone ? 'الإرسال إلى BookPod' : 'بدء التجهيز'),
+      illustrationsError: '',
+      ...(buildOnly ? {} : { bookpodStatus: 'sending' }),
+    });
+
     const run = async () => {
-      if (order.illustrationsStatus === 'ready') {
+      if (picturesDone) {
         // Already built: buildOnly rebuilds the print files (so a review reflects
         // the current images) without submitting; otherwise (re)submit to BookPod.
         return buildOnly ? reRenderPrintFilesForOrder(id) : submitOrderToBookPod(id);
@@ -1105,16 +1128,42 @@ export const buildOrderBook = async (req: Request, res: Response): Promise<void>
       return buildBookForOrder(id, !buildOnly);
     };
 
-    run().catch(async (err: any) => {
-      console.error(`buildOrderBook failed for ${id}:`, err);
-      try {
+    run()
+      .then(async () => {
+        // The build path finishes "successfully" even when its print step was
+        // skipped, so a send is only a success if BookPod actually took it.
+        const after = await Order.findById(id).select('bookpodStatus illustrationsError');
+        const sent = buildOnly || after?.bookpodStatus === 'submitted';
         await Order.findByIdAndUpdate(id, {
-          illustrationsStatus: 'failed',
-          illustrationsError: err.message?.slice(0, 500) || 'unknown error',
-          buildStage: 'فشل',
+          buildProgress: 100,
+          buildStage: sent ? 'اكتمل' : 'فشل الإرسال',
+          ...(sent ? {} : {
+            bookpodStatus: 'send_failed',
+            illustrationsError: after?.illustrationsError || 'لم يُرسَل الكتاب إلى BookPod — ملفات الطباعة غير جاهزة.',
+          }),
         });
-      } catch { /* already logged */ }
-    });
+      })
+      .catch(async (err: any) => {
+        console.error(`buildOrderBook failed for ${id}:`, err);
+        try {
+          const now = await Order.findById(id).select('illustrationsStatus');
+          const message = err.message?.slice(0, 500) || 'unknown error';
+          // Drawn pictures stay drawn: only the step that failed is failed.
+          await Order.findByIdAndUpdate(id, now?.illustrationsStatus === 'ready'
+            ? {
+                buildProgress: 100,
+                buildStage: buildOnly ? 'فشل تجهيز الملفات' : 'فشل الإرسال',
+                illustrationsError: message,
+                ...(buildOnly ? {} : { bookpodStatus: 'send_failed' }),
+              }
+            : {
+                illustrationsStatus: 'failed',
+                illustrationsError: message,
+                buildStage: 'فشل',
+                ...(buildOnly ? {} : { bookpodStatus: 'send_failed' }),
+              });
+        } catch { /* already logged */ }
+      });
 
     res.status(202).json({ success: true, started: true, orderId: id });
   } catch (err: any) {

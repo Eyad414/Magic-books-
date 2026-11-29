@@ -1453,7 +1453,8 @@
     "live_count_capped": "{{live}} من {{total}}",
     "live_not_shown": "لا يظهر على الصفحة",
     "live_home_capped": "الصفحة الرئيسية تعرض {{n}} فقط — الباهتة لا تظهر. رتّبها بالوسوم.",
-    "visits_owner_excluded": "بدون زياراتك أنت ({{n}})"
+    "visits_owner_excluded": "بدون زياراتك أنت ({{n}})",
+    "sent_to_bookpod": "أُرسل الكتاب إلى BookPod ✅ — ادفع الطلب هناك ليبدأ الطبع"
   },
   "title_page": {
     "presents": "يُقدّم لـ",

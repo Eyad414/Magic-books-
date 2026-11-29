@@ -445,7 +445,7 @@ export default function AdminDashboard() {
    * HTTP request (it was being killed mid-flight and surfacing as a CORS error),
    * so we poll its status and drive the progress bar from it.
    */
-  const pollBuild = (orderId: string, toastId: string, successMsg: string): Promise<void> =>
+  const pollBuild = (orderId: string, toastId: string, successMsg: string, mode: 'send' | 'build' = 'build'): Promise<void> =>
     new Promise((resolve) => {
       const started = Date.now();
       const handle: { id: number | undefined } = { id: undefined };
@@ -457,12 +457,21 @@ export default function AdminDashboard() {
         try {
           const s = await adminApi.buildStatus(orderId);
           setBuildProgress((prev) => ({ ...prev, [orderId]: { pct: s.progress || 0, stage: s.stage || '' } }));
-          if (s.status === 'ready') {
-            toast.success(successMsg, { id: toastId });
+          // A run is over when it says so (progress 100), not when the pictures
+          // happen to be ready: an order whose pictures were drawn days ago is
+          // "ready" before the send has even started, and this used to report
+          // success while the send was failing in the background.
+          const sending = mode === 'send' && s.bookpodStatus === 'sending';
+          const failed = s.status === 'failed'
+            || String(s.stage || '').startsWith('فشل')
+            || (mode === 'send' && s.bookpodStatus === 'send_failed');
+          if (failed && !sending) {
+            toast.error(s.error || t('admin.send_failed', 'فشل الإرسال للطباعة'), { id: toastId, duration: 12000 });
             stop(); await fetchOrders(); resolve(); return;
           }
-          if (s.status === 'failed') {
-            toast.error(s.error || t('admin.build_failed', 'فشل بناء الكتاب'), { id: toastId });
+          const done = (s.progress ?? 0) >= 100 && s.status === 'ready' && !sending;
+          if (done && (mode === 'build' || s.bookpodStatus === 'submitted')) {
+            toast.success(successMsg, { id: toastId });
             stop(); await fetchOrders(); resolve(); return;
           }
         } catch { /* transient network blip — keep polling */ }
@@ -522,7 +531,7 @@ export default function AdminDashboard() {
       const res = await adminApi.buildOrder(order._id, { markPaid: true });
       if (res.success) {
         setBuildProgress((prev) => ({ ...prev, [order._id]: { pct: 0, stage: '' } }));
-        await pollBuild(order._id, toastId, t('admin.sent_to_print', 'تم بناء الكتاب وتجهيزه للطباعة ✅'));
+        await pollBuild(order._id, toastId, t('admin.sent_to_bookpod', 'أُرسل الكتاب إلى BookPod ✅ — ادفع الطلب هناك ليبدأ الطبع'), 'send');
       } else {
         toast.error(res.message || t('admin.send_failed', 'فشل الإرسال للطباعة'), { id: toastId });
       }
