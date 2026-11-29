@@ -105,3 +105,18 @@ describe('the birthday story ends in bed, dressed for bed', () => {
     expect(scene).not.toMatch(/SAME outfit on every page/);
   });
 });
+
+describe('the pirate story never dresses the child in the photo\'s clothes', () => {
+  it('every scene scopes the reference photo to the face, and page 13 pins the pirate outfit', async () => {
+    const { SCENE_TEMPLATES } = await import('../src/services/sceneTemplates');
+    // Order #33498AB4's last page came back in the customer's Real Madrid shirt
+    // («Emirates FLY BETTER») because this, the oldest template, never said the
+    // photo was for the face only.
+    const t: any = (SCENE_TEMPLATES as any).pirate_adventure;
+    for (const s of [t.coverScene, t.portraitScene, ...t.pageScenes]) {
+      expect(s).toContain("the reference photograph's clothing must be ignored completely");
+    }
+    expect(t.pageScenes[12]).toMatch(/white shirt, a brown leather waistcoat, a red sash/);
+    expect(t.pageScenes[12]).toMatch(/GOLDEN CROWN/);
+  });
+});
