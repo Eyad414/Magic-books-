@@ -90,3 +90,18 @@ describe('the send path', () => {
     expect(dash).toMatch(/ليبدأ الطبع'\), 'send'\);/);
   });
 });
+
+describe('the birthday story ends in bed, dressed for bed', () => {
+  it('page 13 is night, under the covers, in pyjamas, with no lit candle', async () => {
+    const { SCENE_TEMPLATES } = await import('../src/services/sceneTemplates');
+    // A real order (#33498749) came back with the child asleep ON the bed in
+    // his party jeans, in daylight, beside a burning candle — because the page
+    // pinned "the SAME outfit on every page" like every other page does.
+    const scene = (SCENE_TEMPLATES as any).my_birthday.pageScenes[12] as string;
+    expect(scene).toMatch(/NIGHT/);
+    expect(scene).toMatch(/under the covers/);
+    expect(scene).toMatch(/PYJAMAS/);
+    expect(scene).toMatch(/NO lit candle/);
+    expect(scene).not.toMatch(/SAME outfit on every page/);
+  });
+});
